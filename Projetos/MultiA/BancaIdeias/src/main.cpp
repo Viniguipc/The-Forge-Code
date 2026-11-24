@@ -1,7 +1,19 @@
+#ifdef _WIN32
 #define _WIN32_WINNT 0x0601
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <unistd.h>
+using SOCKET = int;
+#define INVALID_SOCKET (-1)
+#define SOCKET_ERROR (-1)
+#define closesocket close
+#endif
 
 #include "gemini.hpp"
 #include "json_mini.hpp"
@@ -10,6 +22,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
+#include <ctime>
 #include <fstream>
 #include <iostream>
 #include <mutex>
@@ -64,6 +78,7 @@ struct BancaState {
     std::string mode = "ideias";
     std::string idea;
     std::string model = "auto";
+    std::string timestamp;
     int rounds = 1;
     std::vector<std::string> tool_logs;
     std::vector<DebateTurn> turns;
@@ -73,6 +88,47 @@ static std::mutex g_mtx;
 static BancaState g_state;
 static std::string g_api_key;
 static std::vector<SOCKET> g_sse_clients;
+static std::vector<std::string> g_history_jsons;
+
+static std::string current_timestamp_str() {
+    std::time_t now = std::time(nullptr);
+    std::tm tm_now{};
+#ifdef _WIN32
+    localtime_s(&tm_now, &now);
+#else
+    localtime_r(&now, &tm_now);
+#endif
+    char buf[32];
+    std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", &tm_now);
+    return std::string(buf);
+}
+
+static void load_history_file() {
+    std::ifstream f("history.json");
+    if (!f.is_open()) return;
+    std::string line;
+    while (std::getline(f, line)) {
+        size_t first = line.find('{');
+        if (first == std::string::npos) continue;
+        std::string obj = line.substr(first);
+        while (!obj.empty() && (obj.back() == ',' || obj.back() == '\r' || obj.back() == ' ')) {
+            obj.pop_back();
+        }
+        if (!obj.empty() && obj.back() == '}') {
+            g_history_jsons.push_back(obj);
+        }
+    }
+}
+
+static void save_history_file_locked() {
+    std::ofstream f("history.json", std::ios::binary);
+    if (!f.is_open()) return;
+    f << "[\n";
+    for (size_t i = 0; i < g_history_jsons.size(); i++) {
+        f << "  " << g_history_jsons[i] << (i + 1 < g_history_jsons.size() ? "," : "") << "\n";
+    }
+    f << "]\n";
+}
 
 static std::string trim(const std::string &s) {
     size_t a = 0;
@@ -114,6 +170,8 @@ static std::string serialize_state_locked() {
        << "\"mode\":\"" << json_mini::escape(g_state.mode) << "\","
        << "\"idea\":\"" << json_mini::escape(g_state.idea) << "\","
        << "\"model\":\"" << json_mini::escape(g_state.model) << "\","
+       << "\"timestamp\":\"" << json_mini::escape(g_state.timestamp) << "\","
+       << "\"history_count\":" << g_history_jsons.size() << ","
        << "\"rounds\":" << g_state.rounds << ","
        << "\"tool_logs\":[";
     for (size_t i = 0; i < g_state.tool_logs.size(); i++) {
@@ -307,7 +365,7 @@ static LlmResponse call_with_cascade(
             g_state.status_msg = mid + " esgotou (" + std::to_string(resp.status_code) + "), tentando proximo...";
         }
         broadcast_sse();
-        Sleep(200);
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
     }
 
     out_model_used = "nenhum";
@@ -429,7 +487,7 @@ static void run_debate_worker(std::string mode, std::string idea, std::string mo
                 broadcast_sse();
             }
 
-            Sleep(350);
+            std::this_thread::sleep_for(std::chrono::milliseconds(350));
         }
     }
 
@@ -458,7 +516,13 @@ static void run_debate_worker(std::string mode, std::string idea, std::string mo
         std::lock_guard<std::mutex> lk(g_mtx);
         g_state.turns.push_back(j_turn);
         g_state.running = false;
+        g_state.timestamp = current_timestamp_str();
         g_state.status_msg = "Avaliacao concluida!";
+
+        std::string snap = serialize_state_locked();
+        g_history_jsons.insert(g_history_jsons.begin(), snap);
+        if (g_history_jsons.size() > 30) g_history_jsons.resize(30);
+        save_history_file_locked();
     }
     broadcast_sse();
 }
@@ -484,6 +548,7 @@ static void send_http_file(SOCKET client, const char *path, const char *ctype) {
 }
 
 int main() {
+    load_history_file();
     g_api_key = load_gemini_key();
     {
         std::lock_guard<std::mutex> lk(g_mtx);
@@ -493,11 +558,15 @@ int main() {
         }
     }
 
+#ifdef _WIN32
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
         std::cerr << "WSAStartup failed\n";
         return 1;
     }
+#else
+    signal(SIGPIPE, SIG_IGN);
+#endif
 
     SOCKET srv = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     int opt = 1;
@@ -514,7 +583,7 @@ int main() {
     }
     listen(srv, 16);
 
-    std::cout << "BancaIdeias C++20/WinHTTP server listening on http://127.0.0.1:" << PORT << "\n";
+    std::cout << "BancaIdeias C++20 server listening on http://127.0.0.1:" << PORT << "\n";
     std::cout << (g_api_key.empty() ? "[AVISO] GEMINI_API_KEY nao encontrada no .env\n"
                                     : "[OK] GEMINI_API_KEY carregada.\n");
 
@@ -620,6 +689,35 @@ int main() {
             if (started) {
                 std::thread(run_debate_worker, mode, idea, model, rounds, std::move(docs)).detach();
             }
+            const char *ok = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
+            send(client, ok, (int)strlen(ok), 0);
+            closesocket(client);
+        } else if (method == "GET" && url == "/history") {
+            std::string json_arr;
+            {
+                std::lock_guard<std::mutex> lk(g_mtx);
+                std::ostringstream os;
+                os << "[\n";
+                for (size_t i = 0; i < g_history_jsons.size(); i++) {
+                    os << g_history_jsons[i] << (i + 1 < g_history_jsons.size() ? "," : "") << "\n";
+                }
+                os << "]";
+                json_arr = os.str();
+            }
+            std::ostringstream hdr;
+            hdr << "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n"
+                << "Content-Length: " << json_arr.size() << "\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
+            std::string h = hdr.str();
+            send(client, h.data(), (int)h.size(), 0);
+            send(client, json_arr.data(), (int)json_arr.size(), 0);
+            closesocket(client);
+        } else if (method == "POST" && url == "/clear_history") {
+            {
+                std::lock_guard<std::mutex> lk(g_mtx);
+                g_history_jsons.clear();
+                save_history_file_locked();
+            }
+            broadcast_sse();
             const char *ok = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
             send(client, ok, (int)strlen(ok), 0);
             closesocket(client);

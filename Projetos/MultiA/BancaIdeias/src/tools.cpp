@@ -1,13 +1,34 @@
-#define _WIN32_WINNT 0x0601
 #include "tools.hpp"
 #include "json_mini.hpp"
-#include <windows.h>
-#include <winhttp.h>
 #include <algorithm>
 #include <cctype>
 #include <fstream>
 #include <set>
 #include <sstream>
+
+#ifdef _WIN32
+#define _WIN32_WINNT 0x0601
+#include <windows.h>
+#include <winhttp.h>
+#else
+#include <cstdio>
+#include <cstdlib>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <signal.h>
+#ifndef USE_CURL_CLI
+#include <curl/curl.h>
+static size_t tools_curl_cb(void *ptr, size_t size, size_t nmemb, void *userdata) {
+    auto *out = static_cast<std::string *>(userdata);
+    if (out->size() < 65536) {
+        out->append(static_cast<const char *>(ptr), size * nmemb);
+    }
+    return size * nmemb;
+}
+#endif
+#endif
 
 static std::string to_lower_ascii(const std::string &s) {
     std::string out = s;
@@ -130,6 +151,7 @@ ToolResult rag_retrieve(const std::vector<RagDoc> &docs, const std::string &quer
 
 // ---------------- LEVEL 3: ZERO-KEY WEB SEARCH TOOL ----------------
 
+#ifdef _WIN32
 static std::wstring to_wide_str(const std::string &s) {
     if (s.empty()) return L"";
     int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
@@ -138,7 +160,7 @@ static std::wstring to_wide_str(const std::string &s) {
     return w;
 }
 
-static std::string http_get_https(const wchar_t *host, const std::string &path) {
+static std::string http_get_https(const char *host, const std::string &path) {
     HINTERNET hSession = WinHttpOpen(L"BancaIdeias-Tool/1.0",
                                      WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                      WINHTTP_NO_PROXY_NAME,
@@ -146,7 +168,8 @@ static std::string http_get_https(const wchar_t *host, const std::string &path) 
     if (!hSession) return "";
     WinHttpSetTimeouts(hSession, 5000, 5000, 5000, 8000);
 
-    HINTERNET hConnect = WinHttpConnect(hSession, host, INTERNET_DEFAULT_HTTPS_PORT, 0);
+    std::wstring whost = to_wide_str(host);
+    HINTERNET hConnect = WinHttpConnect(hSession, whost.c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
     if (!hConnect) { WinHttpCloseHandle(hSession); return ""; }
 
     std::wstring wpath = to_wide_str(path);
@@ -175,6 +198,38 @@ static std::string http_get_https(const wchar_t *host, const std::string &path) 
     WinHttpCloseHandle(hSession);
     return raw;
 }
+#else
+static std::string http_get_https(const char *host, const std::string &path) {
+    std::string url = std::string("https://") + host + path;
+    std::string raw;
+#ifndef USE_CURL_CLI
+    CURL *curl = curl_easy_init();
+    if (!curl) return "";
+    struct curl_slist *hdrs = curl_slist_append(nullptr, "Accept: application/json");
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdrs);
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "BancaIdeias-MAS/1.0");
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 8L);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, tools_curl_cb);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &raw);
+    curl_easy_perform(curl);
+    curl_slist_free_all(hdrs);
+    curl_easy_cleanup(curl);
+#else
+    std::string cmd = "curl -sS --max-time 8 -A \"BancaIdeias-MAS/1.0\" -H \"Accept: application/json\" \"" + url + "\"";
+    FILE *fp = popen(cmd.c_str(), "r");
+    if (fp) {
+        char buf[2048];
+        size_t n = 0;
+        while ((n = fread(buf, 1, sizeof(buf), fp)) > 0 && raw.size() < 65536) {
+            raw.append(buf, n);
+        }
+        pclose(fp);
+    }
+#endif
+    return raw;
+}
+#endif
 
 static std::string strip_html_tags(const std::string &s) {
     std::string out;
@@ -207,10 +262,10 @@ ToolResult web_search_competitors(const std::string &idea_text) {
     int hits = 0;
 
     // 1. GitHub Open-Source Competitors Search (try 3 keywords, fallback to 2)
-    std::string gh_raw = http_get_https(L"api.github.com",
+    std::string gh_raw = http_get_https("api.github.com",
         "/search/repositories?q=" + q + "&sort=stars&per_page=3");
     if (gh_raw.find("\"full_name\"") == std::string::npos && q2 != q) {
-        gh_raw = http_get_https(L"api.github.com",
+        gh_raw = http_get_https("api.github.com",
             "/search/repositories?q=" + q2 + "&sort=stars&per_page=3");
     }
     if (!gh_raw.empty()) {
@@ -245,7 +300,7 @@ ToolResult web_search_competitors(const std::string &idea_text) {
 
     // 2. Wikipedia PT Domain Context
     std::string wk_q = (kws.size() >= 2) ? (kws[0] + "%20" + kws[1]) : kws[0];
-    std::string wk_raw = http_get_https(L"pt.wikipedia.org",
+    std::string wk_raw = http_get_https("pt.wikipedia.org",
         "/w/api.php?action=query&list=search&srsearch=" + wk_q + "&format=json&srlimit=2");
     if (!wk_raw.empty()) {
         size_t pos = wk_raw.find("\"search\"");
@@ -288,7 +343,8 @@ ToolResult web_search_competitors(const std::string &idea_text) {
 
 // ---------------- LEVEL 3: CODE EXECUTION SANDBOX ----------------
 
-static std::string run_cmd_capture(const std::string &cmd_line, DWORD timeout_ms, DWORD &exit_code) {
+#ifdef _WIN32
+static std::string run_cmd_capture(const std::string &cmd_line, unsigned int timeout_ms, unsigned long &exit_code) {
     SECURITY_ATTRIBUTES sa{};
     sa.nLength = sizeof(sa);
     sa.bInheritHandle = TRUE;
@@ -317,7 +373,7 @@ static std::string run_cmd_capture(const std::string &cmd_line, DWORD timeout_ms
         CloseHandle(hWrite);
         hWrite = nullptr;
 
-        DWORD wait_res = WaitForSingleObject(pi.hProcess, timeout_ms);
+        DWORD wait_res = WaitForSingleObject(pi.hProcess, (DWORD)timeout_ms);
         if (wait_res == WAIT_TIMEOUT) {
             TerminateProcess(pi.hProcess, 124);
             output = "[TIMEOUT: execucao excedeu o limite]\n";
@@ -330,7 +386,9 @@ static std::string run_cmd_capture(const std::string &cmd_line, DWORD timeout_ms
             if (output.size() > 2048) break;
         }
 
-        GetExitCodeProcess(pi.hProcess, &exit_code);
+        DWORD dw_code = 1;
+        GetExitCodeProcess(pi.hProcess, &dw_code);
+        exit_code = (unsigned long)dw_code;
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
     } else {
@@ -341,6 +399,27 @@ static std::string run_cmd_capture(const std::string &cmd_line, DWORD timeout_ms
     CloseHandle(hRead);
     return output;
 }
+#else
+static std::string run_cmd_capture(const std::string &cmd_line, unsigned int timeout_ms, unsigned long &exit_code) {
+    unsigned int secs = (timeout_ms + 999) / 1000;
+    if (secs < 1) secs = 1;
+    std::string wrapped = "timeout " + std::to_string(secs) + "s sh -c '" + cmd_line + "' 2>&1";
+    FILE *fp = popen(wrapped.c_str(), "r");
+    std::string output;
+    exit_code = 1;
+    if (!fp) return "[Erro ao iniciar processo]";
+    char buf[1024];
+    size_t n = 0;
+    while ((n = fread(buf, 1, sizeof(buf), fp)) > 0) {
+        output.append(buf, n);
+        if (output.size() > 2048) break;
+    }
+    int status = pclose(fp);
+    if (WIFEXITED(status)) exit_code = (unsigned long)WEXITSTATUS(status);
+    if (exit_code == 124) output = "[TIMEOUT: execucao excedeu o limite]\n" + output;
+    return output;
+}
+#endif
 
 static bool extract_code_block(const std::string &text, std::string &lang, std::string &code) {
     size_t pos = text.find("```");
@@ -375,47 +454,58 @@ ToolResult sandbox_execute_code(const std::string &text_with_code) {
         }
     }
 
+#ifdef _WIN32
     CreateDirectoryA("sandbox_tmp", nullptr);
-    DWORD exit_code = 0;
+    const char *app_bin = "sandbox_tmp\\app.exe";
+    const char *sep = "\\";
+    const char *py_cmd = "python";
+#else
+    mkdir("sandbox_tmp", 0755);
+    const char *app_bin = "./sandbox_tmp/app";
+    const char *sep = "/";
+    const char *py_cmd = "python3";
+#endif
+    unsigned long exit_code = 0;
     std::string out_log;
     std::string mode_label;
+    std::string base = std::string("sandbox_tmp") + sep;
 
     if (lang == "cpp" || lang == "c++" || lang == "cc") {
         mode_label = "C++ (g++)";
-        std::ofstream f("sandbox_tmp\\main.cpp", std::ios::binary);
+        std::ofstream f(base + "main.cpp", std::ios::binary);
         f << code;
         f.close();
-        out_log = run_cmd_capture("g++ -std=c++17 -O2 -Wall sandbox_tmp\\main.cpp -o sandbox_tmp\\app.exe", 10000, exit_code);
+        out_log = run_cmd_capture("g++ -std=c++17 -O2 -Wall " + base + "main.cpp -o " + app_bin, 10000, exit_code);
         if (exit_code == 0) {
-            std::string run_out = run_cmd_capture("sandbox_tmp\\app.exe", 3000, exit_code);
+            std::string run_out = run_cmd_capture(app_bin, 3000, exit_code);
             out_log = (out_log.empty() ? "" : "[Warnings]\n" + out_log + "\n") + "[Stdout]\n" + run_out;
         } else {
             out_log = "[Erro de Compilacao]\n" + out_log;
         }
     } else if (lang == "c") {
         mode_label = "C (gcc)";
-        std::ofstream f("sandbox_tmp\\main.c", std::ios::binary);
+        std::ofstream f(base + "main.c", std::ios::binary);
         f << code;
         f.close();
-        out_log = run_cmd_capture("gcc -O2 -Wall sandbox_tmp\\main.c -o sandbox_tmp\\app.exe", 10000, exit_code);
+        out_log = run_cmd_capture("gcc -O2 -Wall " + base + "main.c -o " + app_bin, 10000, exit_code);
         if (exit_code == 0) {
-            std::string run_out = run_cmd_capture("sandbox_tmp\\app.exe", 3000, exit_code);
+            std::string run_out = run_cmd_capture(app_bin, 3000, exit_code);
             out_log = (out_log.empty() ? "" : "[Warnings]\n" + out_log + "\n") + "[Stdout]\n" + run_out;
         } else {
             out_log = "[Erro de Compilacao]\n" + out_log;
         }
     } else if (lang == "js" || lang == "javascript" || lang == "node") {
         mode_label = "Node.js";
-        std::ofstream f("sandbox_tmp\\main.js", std::ios::binary);
+        std::ofstream f(base + "main.js", std::ios::binary);
         f << code;
         f.close();
-        out_log = run_cmd_capture("node sandbox_tmp\\main.js", 3000, exit_code);
+        out_log = run_cmd_capture("node " + base + "main.js", 3000, exit_code);
     } else if (lang == "py" || lang == "python") {
         mode_label = "Python";
-        std::ofstream f("sandbox_tmp\\main.py", std::ios::binary);
+        std::ofstream f(base + "main.py", std::ios::binary);
         f << code;
         f.close();
-        out_log = run_cmd_capture("python sandbox_tmp\\main.py", 3000, exit_code);
+        out_log = run_cmd_capture(std::string(py_cmd) + " " + base + "main.py", 3000, exit_code);
     } else {
         res.ran = true;
         res.ui_badge = "Sandbox: linguagem '" + lang + "' nao executavel localmente";

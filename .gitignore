@@ -75,5 +75,7 @@ dist/
 *.pptx
 *.pdf
 sandbox_tmp/
+.toolchain/
+history.json
 
 

@@ -1,6 +1,9 @@
 .env
 *.exe
+banca_ideias
 sandbox_tmp/
+.toolchain/
+history.json
 docs/
 *.pptx
 *.pdf

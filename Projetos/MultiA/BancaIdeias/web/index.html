@@ -31,7 +31,7 @@
     gap: 12px;
     flex-wrap: wrap;
   }
-  .brand { font-weight: 800; font-size: 16px; display: flex; align-items: center; gap: 10px; }
+  .brand { font-weight: 800; font-size: 16px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .pill {
     padding: 3px 10px;
     border-radius: 999px;
@@ -44,7 +44,7 @@
   .pill-warn { background: #78350f; color: #fcd34d; border-color: #d97706; }
   .pill-err { background: #7f1d1d; color: #fca5a5; border-color: #dc2626; }
   .container {
-    max-width: 1050px;
+    max-width: 1080px;
     width: 100%;
     margin: 18px auto;
     padding: 0 16px;
@@ -80,7 +80,7 @@
     gap: 12px;
     flex-wrap: wrap;
   }
-  .opts { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .opts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   label { color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 6px; }
   select, button {
     background: #1e293b;
@@ -92,7 +92,10 @@
     font-weight: 600;
     cursor: pointer;
   }
+  button:hover { background: #293548; }
   button.primary { background: #0284c7; border-color: #0ea5e9; }
+  button.primary:hover { background: #0369a1; }
+  button.sm { padding: 3px 9px; font-size: 11px; border-radius: 5px; }
   button:disabled { opacity: 0.5; cursor: not-allowed; }
   .roster {
     display: grid;
@@ -117,24 +120,78 @@
     padding: 14px 16px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
   }
   .turn-hdr {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+    flex-wrap: wrap;
   }
   .turn-author { font-weight: 700; font-size: 14px; }
-  .turn-meta { color: var(--muted); font-size: 11px; }
-  .turn-body {
-    white-space: pre-wrap;
-    line-height: 1.55;
+  .turn-meta { color: var(--muted); font-size: 11px; display: flex; align-items: center; gap: 8px; }
+  .turn-body { line-height: 1.6; color: #e2e8f0; }
+  .turn-body h3, .turn-body h4 { margin: 8px 0 4px; color: #f8fafc; font-size: 14px; }
+  .turn-body ul, .turn-body ol { padding-left: 20px; margin: 6px 0; }
+  .turn-body li { margin-bottom: 3px; }
+  .turn-body p { margin-bottom: 6px; }
+  .turn-body code.inline {
+    background: #0f172a;
+    border: 1px solid #233044;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-family: Consolas, monospace;
+    font-size: 12.5px;
+    color: #fbbf24;
+  }
+  .code-wrap {
+    margin: 8px 0;
+    background: #070b12;
+    border: 1px solid #26334d;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .code-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 10px;
+    background: #0f172a;
+    border-bottom: 1px solid #26334d;
+    font-size: 11px;
+    color: var(--muted);
+    font-family: Consolas, monospace;
+  }
+  .code-wrap pre {
+    padding: 10px 12px;
+    overflow-x: auto;
+    font-family: Consolas, monospace;
+    font-size: 12.5px;
+    line-height: 1.45;
     color: #e2e8f0;
   }
-  .judge-turn {
-    background: #1a160c;
-    border-color: #78350f;
+  .judge-turn { background: #1a160c; border-color: #78350f; }
+  .hist-item {
+    background: #0f172a;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 9px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    cursor: pointer;
+  }
+  .hist-item:hover { border-color: #38bdf8; }
+  .hist-meta { font-size: 11px; color: var(--muted); }
+
+  @media print {
+    body { background: #fff; color: #0f172a; }
+    header .opts, #input-card, #history-panel, button { display: none !important; }
+    .turn { break-inside: avoid; background: #fff; border-color: #cbd5e1; color: #0f172a; }
+    .turn-body, .code-wrap pre { color: #0f172a; }
+    .code-wrap { background: #f8fafc; border-color: #cbd5e1; }
   }
 </style>
 </head>
@@ -145,13 +202,29 @@
     <span class="pill">C++20 + WinHTTP + SSE</span>
     <span id="key-pill" class="pill">Verificando chave...</span>
   </div>
-  <span id="status-pill" class="pill">Pronto</span>
+  <div class="opts">
+    <button id="btn-history" class="sm">📚 Histórico (0)</button>
+    <button id="btn-export-md" class="sm" disabled>⬇ Exportar .md</button>
+    <button id="btn-print" class="sm" disabled>🖨 Imprimir / PDF</button>
+    <span id="status-pill" class="pill">Pronto</span>
+  </div>
 </header>
 
 <div class="container">
+  <div id="history-panel" class="card" style="display:none;">
+    <div class="row">
+      <strong style="font-size:13px;">📚 Histórico Local de Avaliações (history.json)</strong>
+      <div class="opts">
+        <button id="btn-clear-hist" class="sm" style="color:#fca5a5;">Limpar Histórico</button>
+        <button id="btn-close-hist" class="sm">Fechar</button>
+      </div>
+    </div>
+    <div id="history-list" style="display:flex;flex-direction:column;gap:8px;max-height:260px;overflow-y:auto;"></div>
+  </div>
+
   <div id="roster" class="roster"></div>
 
-  <div class="card">
+  <div id="input-card" class="card">
     <textarea id="idea" placeholder="Descreva sua ideia aqui (a banca vai tratá-la como anônima para evitar bajulação)..."></textarea>
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
       <label style="cursor:pointer;background:#0f172a;border:1px dashed #334155;padding:5px 10px;border-radius:6px;color:#cbd5e1;">
@@ -199,6 +272,7 @@
 <script>
 const MODE_META = {
   ideias: {
+    label: "Avaliação de Ideias",
     ph: "Descreva sua ideia aqui (a banca vai tratá-la como anônima para evitar bajulação)...",
     members: [
       ["⚡ Dr. Kael", "Cético / Red Team (proibido elogiar)", "#ef4444"],
@@ -208,6 +282,7 @@ const MODE_META = {
     ]
   },
   codigo_criacao: {
+    label: "Criação de Código",
     ph: "Descreva o código/algoritmo/função que a banca deve criar e revisar...",
     members: [
       ["💻 Dev Júnior", "Gerador Inicial (primeira versão)", "#38bdf8"],
@@ -217,6 +292,7 @@ const MODE_META = {
     ]
   },
   codigo_avaliacao: {
+    label: "Avaliação de Código",
     ph: "Cole o trecho de código que deseja submeter para Code Review rigoroso...",
     members: [
       ["⚡ Auditor Bugs", "Vulnerabilidades & Falhas Lógicas", "#ef4444"],
@@ -226,6 +302,7 @@ const MODE_META = {
     ]
   },
   texto_criacao: {
+    label: "Criação Literária",
     ph: "Descreva a cena, conto, premissa ou capítulo que a banca literária deve escrever...",
     members: [
       ["✍ Autor Criativo", "Rascunho Narrativo", "#a855f7"],
@@ -235,6 +312,7 @@ const MODE_META = {
     ]
   },
   texto_avaliacao: {
+    label: "Avaliação Literária",
     ph: "Cole o texto literário, capítulo ou cena para avaliação crítica da banca...",
     members: [
       ["⚡ Crítico Estrutural", "Enredo, Coerência & Conflito", "#ef4444"],
@@ -255,8 +333,88 @@ const turnsEl = document.getElementById("turns");
 const toolBarEl = document.getElementById("tool-bar");
 const fileInput = document.getElementById("file-input");
 const filePills = document.getElementById("file-pills");
+const btnHistory = document.getElementById("btn-history");
+const histPanel = document.getElementById("history-panel");
+const histList = document.getElementById("history-list");
+const btnExportMd = document.getElementById("btn-export-md");
+const btnPrint = document.getElementById("btn-print");
 
 let attachedFiles = [];
+let currentViewState = null;
+let viewingHistory = false;
+let codeSnippets = [];
+
+function esc(s) {
+  return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+}
+
+function inlineMd(s) {
+  let out = esc(s);
+  out = out.replace(/`([^`]+)`/g, '<code class="inline">$1</code>');
+  out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  out = out.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+  return out;
+}
+
+function renderMarkdown(raw) {
+  const parts = String(raw).split(/```/);
+  let html = "";
+  for (let i = 0; i < parts.length; i++) {
+    if (i % 2 === 1) {
+      const nl = parts[i].indexOf("\n");
+      const lang = nl >= 0 ? parts[i].slice(0, nl).trim() : "code";
+      const code = nl >= 0 ? parts[i].slice(nl + 1) : parts[i];
+      const idx = codeSnippets.length;
+      codeSnippets.push(code);
+      html += `<div class="code-wrap">
+        <div class="code-hdr"><span>${esc(lang || "código")}</span><button class="sm" onclick="copyCode(${idx}, this)">Copiar Código</button></div>
+        <pre><code>${esc(code)}</code></pre>
+      </div>`;
+    } else {
+      const lines = parts[i].split(/\r?\n/);
+      let inUl = false, inOl = false;
+      const closeLists = () => {
+        if (inUl) { html += "</ul>"; inUl = false; }
+        if (inOl) { html += "</ol>"; inOl = false; }
+      };
+      for (const ln of lines) {
+        const t = ln.trim();
+        if (!t) { closeLists(); continue; }
+        if (t.startsWith("### ")) { closeLists(); html += `<h4>${inlineMd(t.slice(4))}</h4>`; }
+        else if (t.startsWith("## ") || t.startsWith("# ")) { closeLists(); html += `<h3>${inlineMd(t.replace(/^#+\s*/, ""))}</h3>`; }
+        else if (/^[-*]\s+/.test(t)) {
+          if (inOl) { html += "</ol>"; inOl = false; }
+          if (!inUl) { html += "<ul>"; inUl = true; }
+          html += `<li>${inlineMd(t.replace(/^[-*]\s+/, ""))}</li>`;
+        } else if (/^\d+\.\s+/.test(t)) {
+          if (inUl) { html += "</ul>"; inUl = false; }
+          if (!inOl) { html += "<ol>"; inOl = true; }
+          html += `<li>${inlineMd(t.replace(/^\d+\.\s+/, ""))}</li>`;
+        } else {
+          closeLists();
+          html += `<p>${inlineMd(t)}</p>`;
+        }
+      }
+      closeLists();
+    }
+  }
+  return html;
+}
+
+window.copyCode = async (idx, btnEl) => {
+  await navigator.clipboard.writeText(codeSnippets[idx] || "");
+  const old = btnEl.textContent;
+  btnEl.textContent = "Copiado!";
+  setTimeout(() => btnEl.textContent = old, 1200);
+};
+
+window.copyTurnText = async (idx, btnEl) => {
+  if (!currentViewState || !currentViewState.turns[idx]) return;
+  await navigator.clipboard.writeText(currentViewState.turns[idx].text);
+  const old = btnEl.textContent;
+  btnEl.textContent = "Copiado!";
+  setTimeout(() => btnEl.textContent = old, 1200);
+};
 
 fileInput.onchange = async () => {
   for (const f of fileInput.files) {
@@ -294,6 +452,7 @@ renderRoster(modeEl.value);
 btn.onclick = async () => {
   const idea = ideaEl.value.trim();
   if (!idea && attachedFiles.length === 0) return;
+  viewingHistory = false;
   const mode = modeEl.value;
   const model = document.getElementById("model").value;
   const rounds = parseInt(document.getElementById("rounds").value, 10);
@@ -304,19 +463,12 @@ btn.onclick = async () => {
   });
 };
 
-function esc(s) {
-  return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
-}
-
-const es = new EventSource("/events");
-es.onmessage = (msg) => {
-  const s = JSON.parse(msg.data);
-  keyPill.textContent = s.has_key ? "GEMINI_API_KEY OK" : "Sem GEMINI_API_KEY (.env)";
-  keyPill.className = "pill " + (s.has_key ? "pill-ok" : "pill-err");
-
-  statusPill.textContent = s.status_msg;
-  statusPill.className = "pill " + (s.running ? "pill-warn" : "pill-ok");
-  btn.disabled = s.running || !s.has_key;
+function renderSessionView(s) {
+  currentViewState = s;
+  codeSnippets = [];
+  const hasTurns = s.turns && s.turns.length > 0;
+  btnExportMd.disabled = !hasTurns;
+  btnPrint.disabled = !hasTurns;
 
   if (s.tool_logs && s.tool_logs.length > 0) {
     toolBarEl.style.display = "flex";
@@ -325,17 +477,103 @@ es.onmessage = (msg) => {
     toolBarEl.style.display = "none";
   }
 
-  turnsEl.innerHTML = s.turns.map(t => {
+  turnsEl.innerHTML = (s.turns || []).map((t, idx) => {
     const isJudge = t.color === "#f59e0b";
     const tBadge = t.tool_badge ? `<span class="pill" style="margin-left:8px;color:#34d399;border-color:#059669;">🛠 ${esc(t.tool_badge)}</span>` : "";
     return `<div class="turn ${isJudge ? "judge-turn" : ""}" style="border-left-color:${t.color}">
       <div class="turn-hdr">
         <span class="turn-author" style="color:${t.color}">${t.symbol} ${esc(t.agent_name)} <span style="color:#94a3b8;font-weight:500">(${esc(t.role_title)})</span>${tBadge}</span>
-        <span class="turn-meta">${isJudge ? "Veredito Final" : "Rodada " + t.round} · ${esc(t.model_used || "")} · ${(t.ms / 1000).toFixed(1)}s</span>
+        <span class="turn-meta">
+          <span>${isJudge ? "Veredito Final" : "Rodada " + t.round} · ${esc(t.model_used || "")} · ${(t.ms / 1000).toFixed(1)}s</span>
+          <button class="sm" onclick="copyTurnText(${idx}, this)">Copiar</button>
+        </span>
       </div>
-      <div class="turn-body">${esc(t.text)}</div>
+      <div class="turn-body">${renderMarkdown(t.text)}</div>
     </div>`;
   }).join("");
+}
+
+btnExportMd.onclick = () => {
+  if (!currentViewState) return;
+  const s = currentViewState;
+  const meta = MODE_META[s.mode] || MODE_META.ideias;
+  let md = `# Ata da Banca — ${meta.label}\n\n`;
+  if (s.timestamp) md += `**Data:** ${s.timestamp}  \n`;
+  md += `**Rodadas:** ${s.rounds} | **Modelo:** ${s.model}\n\n`;
+  md += `## Proposta / Entrada\n\n${s.idea}\n\n`;
+  if (s.tool_logs && s.tool_logs.length) {
+    md += `## Ferramentas Executadas\n` + s.tool_logs.map(l => `- ${l}`).join("\n") + `\n\n`;
+  }
+  md += `## Debate e Veredito\n\n`;
+  for (const t of s.turns) {
+    md += `### ${t.symbol} ${t.agent_name} (${t.role_title}) — Rodada ${t.round} [${t.model_used}]\n\n${t.text}\n\n---\n\n`;
+  }
+  const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `banca-ata-${(s.timestamp || "sessao").replace(/[: ]/g, "-")}.md`;
+  a.click();
+};
+
+btnPrint.onclick = () => window.print();
+
+async function openHistory() {
+  const res = await fetch("/history");
+  const arr = await res.json();
+  histPanel.style.display = "flex";
+  if (arr.length === 0) {
+    histList.innerHTML = '<span style="color:#94a3b8;font-size:12px;">Nenhuma avaliação salva ainda.</span>';
+    return;
+  }
+  histList.innerHTML = arr.map((item, idx) => {
+    const mlabel = (MODE_META[item.mode] || MODE_META.ideias).label;
+    const prev = (item.idea || "").slice(0, 95).replace(/\n/g, " ");
+    return `<div class="hist-item" onclick="loadHistItem(${idx})">
+      <div>
+        <div><strong>${esc(mlabel)}</strong> <span class="hist-meta">· ${esc(item.timestamp || "")} · ${(item.turns||[]).length} turnos</span></div>
+        <div class="hist-meta">${esc(prev)}${item.idea && item.idea.length > 95 ? "..." : ""}</div>
+      </div>
+      <button class="sm">Abrir</button>
+    </div>`;
+  }).join("");
+  window._histCache = arr;
+}
+
+window.loadHistItem = (idx) => {
+  const item = window._histCache && window._histCache[idx];
+  if (!item) return;
+  viewingHistory = true;
+  modeEl.value = item.mode || "ideias";
+  renderRoster(modeEl.value);
+  ideaEl.value = item.idea || "";
+  renderSessionView(item);
+  histPanel.style.display = "none";
+};
+
+btnHistory.onclick = () => {
+  if (histPanel.style.display === "none") openHistory();
+  else histPanel.style.display = "none";
+};
+document.getElementById("btn-close-hist").onclick = () => { histPanel.style.display = "none"; };
+document.getElementById("btn-clear-hist").onclick = async () => {
+  await fetch("/clear_history", { method: "POST" });
+  openHistory();
+};
+
+const es = new EventSource("/events");
+es.onmessage = (msg) => {
+  const s = JSON.parse(msg.data);
+  keyPill.textContent = s.has_key ? "GEMINI_API_KEY OK" : "Sem GEMINI_API_KEY (.env)";
+  keyPill.className = "pill " + (s.has_key ? "pill-ok" : "pill-err");
+  btnHistory.textContent = `📚 Histórico (${s.history_count || 0})`;
+
+  statusPill.textContent = s.status_msg;
+  statusPill.className = "pill " + (s.running ? "pill-warn" : "pill-ok");
+  btn.disabled = s.running || !s.has_key;
+
+  if (!viewingHistory || s.running) {
+    renderSessionView(s);
+  }
 };
 </script>
 </body>
