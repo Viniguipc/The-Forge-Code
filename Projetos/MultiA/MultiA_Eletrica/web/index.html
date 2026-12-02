@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GridNegotiator MAS — Elétrica BT & MT (FIPA-CNP C++)</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">⚡</div>
+      <div>
+        <h1>GridNegotiator <span class="badge-cpp">C++20 MAS</span></h1>
+        <p class="subtitle">Sistema Multiagente Clássico (FIPA Contract Net) • Elétrica Baixa &amp; Média Tensão</p>
+      </div>
+    </div>
+    <div class="topbar-stats">
+      <div class="stat-pill">
+        <span class="stat-label">Protocolo</span>
+        <span class="stat-value mono">fipa-contract-net</span>
+      </div>
+      <div class="stat-pill">
+        <span class="stat-label">Negociações</span>
+        <span class="stat-value" id="stat-total-neg">0</span>
+      </div>
+      <div class="stat-pill">
+        <span class="stat-label">Economia Total</span>
+        <span class="stat-value text-green" id="stat-savings">R$ 0,00</span>
+      </div>
+      <div class="stat-pill status-pill" id="connection-status">
+        <span class="dot pulse"></span>
+        <span>Online</span>
+      </div>
+      <button class="btn btn-ghost" id="btn-reset" title="Limpar histórico">Limpar</button>
+    </div>
+  </header>
+
+  <main class="dashboard">
+    <!-- LEFT: Service Order Dispatch -->
+    <aside class="panel panel-dispatch">
+      <div class="panel-header">
+        <h2>📋 Ordem de Serviço (CFP)</h2>
+        <span class="tag">Manager → Contractors</span>
+      </div>
+
+      <div class="presets">
+        <p class="section-label">Cenários Rápidos (Apresentação)</p>
+        <button class="preset-btn" data-preset="bt-normal">
+          <span class="preset-badge bt">BT 380V</span>
+          <span>Troca de QGBT Trifásico (Normal)</span>
+        </button>
+        <button class="preset-btn" data-preset="bt-urgent">
+          <span class="preset-badge bt">BT 220V</span>
+          <span>Banco de Capacitores (Urgente)</span>
+        </button>
+        <button class="preset-btn" data-preset="mt-normal">
+          <span class="preset-badge mt">MT 13.8kV</span>
+          <span>Manutenção Subestação (Normal)</span>
+        </button>
+        <button class="preset-btn preset-danger" data-preset="mt-failure">
+          <span class="preset-badge fail">MT 13.8kV</span>
+          <span>Religador c/ Falha + Contingência (Fig. 1)</span>
+        </button>
+      </div>
+
+      <form id="order-form" class="order-form">
+        <p class="section-label">Personalizar Chamada (CFP)</p>
+
+        <label>
+          <span>Descrição do Serviço</span>
+          <input type="text" id="input-title" value="Substituição de QGBT Trifásico 380V" required />
+        </label>
+
+        <div class="form-row">
+          <label>
+            <span>Classe de Tensão</span>
+            <select id="input-class">
+              <option value="BT">Baixa Tensão (BT)</option>
+              <option value="MT">Média Tensão (MT)</option>
+            </select>
+          </label>
+          <label>
+            <span>Tensão Nominal</span>
+            <select id="input-voltage">
+              <option value="220V">220V</option>
+              <option value="380V" selected>380V</option>
+              <option value="13.8kV">13.8kV</option>
+              <option value="34.5kV">34.5kV</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="form-row">
+          <label>
+            <span>Potência (kVA)</span>
+            <input type="number" id="input-kva" value="75" min="15" max="5000" step="5" required />
+          </label>
+          <label>
+            <span>Local / Alimentador</span>
+            <input type="text" id="input-location" value="Centro Comercial Leste" required />
+          </label>
+        </div>
+
+        <label class="toggle-row">
+          <input type="checkbox" id="input-urgent" />
+          <span>Atendimento Emergencial (Urgente +25%)</span>
+        </label>
+
+        <label class="toggle-row toggle-warn">
+          <input type="checkbox" id="input-failure" />
+          <span>Simular Falha em Campo (<code>failure → request → agree → inform_done</code>)</span>
+        </label>
+
+        <button type="submit" class="btn btn-primary" id="btn-dispatch">
+          ⚡ Disparar CFP para Agentes
+        </button>
+      </form>
+
+      <div class="df-box">
+        <p class="section-label">Directory Facilitator (Páginas Amarelas)</p>
+        <div id="df-list" class="df-list"></div>
+      </div>
+    </aside>
+
+    <!-- CENTER: Visual Grid + Interactive Sequence Diagram -->
+    <section class="center-column">
+      <!-- Live Electrical Grid Schematic -->
+      <div class="panel panel-grid">
+        <div class="panel-header">
+          <h2>🔌 Topologia da Rede &amp; Leilão em Tempo Real</h2>
+          <span class="tag" id="active-conv-badge">Aguardando CFP</span>
+        </div>
+
+        <div class="grid-stage">
+          <svg class="grid-wires" viewBox="0 0 800 220" preserveAspectRatio="none">
+            <defs>
+              <filter id="glow">
+                <feGaussianBlur stdDeviation="3.5" result="coloredBlur" />
+                <feMerge>
+                  <feMergeNode in="coloredBlur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+            </defs>
+            <!-- Wire Manager -> Contractor 1 -->
+            <path id="wire-1" d="M 400 54 C 400 110, 195 95, 195 148" class="wire-base" />
+            <!-- Wire Manager -> Contractor 2 -->
+            <path id="wire-2" d="M 400 54 C 400 110, 605 95, 605 148" class="wire-base" />
+            <!-- Animated packet layer -->
+            <g id="wire-pulses"></g>
+          </svg>
+
+          <!-- Manager Node -->
+          <div class="agent-node manager-node" id="node-manager">
+            <div class="node-badge">MANAGER (REQUERENTE)</div>
+            <div class="node-title">Coordenador_Concessionaria</div>
+            <div class="node-sub" id="manager-status">Pronto para despachar CFP</div>
+          </div>
+
+          <!-- Contractors Row -->
+          <div class="contractors-row">
+            <div class="agent-node contractor-node" id="node-VoltTech_Eletrica">
+              <div class="node-header-row">
+                <span class="node-badge">CONTRACTOR 1</span>
+                <span class="status-chip" id="chip-VoltTech_Eletrica">DISPONÍVEL</span>
+              </div>
+              <div class="node-title">VoltTech_Eletrica</div>
+              <div class="node-sub">Especialista BT &amp; MT Ágil • NR-10/35</div>
+              <div class="node-metrics">
+                <div><span>Proposta</span><strong id="cost-VoltTech_Eletrica">—</strong></div>
+                <div><span>Prazo</span><strong id="eta-VoltTech_Eletrica">—</strong></div>
+                <div><span>Serviços</span><strong id="jobs-VoltTech_Eletrica">0</strong></div>
+              </div>
+            </div>
+
+            <div class="agent-node contractor-node" id="node-AltaTensao_Engenharia">
+              <div class="node-header-row">
+                <span class="node-badge">CONTRACTOR 2</span>
+                <span class="status-chip" id="chip-AltaTensao_Engenharia">DISPONÍVEL</span>
+              </div>
+              <div class="node-title">AltaTensao_Engenharia</div>
+              <div class="node-sub">Média Tensão &amp; Subestações • SEP</div>
+              <div class="node-metrics">
+                <div><span>Proposta</span><strong id="cost-AltaTensao_Engenharia">—</strong></div>
+                <div><span>Prazo</span><strong id="eta-AltaTensao_Engenharia">—</strong></div>
+                <div><span>Serviços</span><strong id="jobs-AltaTensao_Engenharia">0</strong></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Interactive UML Sequence Diagram (Figure 1) -->
+      <div class="panel panel-sequence">
+        <div class="panel-header">
+          <h2>📐 Diagrama de Sequência FIPA-CNP (Figura 1)</h2>
+          <div class="seq-controls">
+            <select id="conv-selector" class="conv-select" title="Selecionar Negociação"></select>
+            <button class="btn-icon" id="btn-replay" title="Reproduzir passo a passo">▶ Replay</button>
+            <button class="btn-icon" id="btn-step-prev" title="Passo anterior">⏮</button>
+            <button class="btn-icon" id="btn-step-next" title="Próximo passo">⏭</button>
+          </div>
+        </div>
+        <div class="sequence-scroll" id="sequence-scroll">
+          <svg id="sequence-svg" class="sequence-svg" viewBox="0 0 760 360"></svg>
+          <div class="empty-state" id="sequence-empty">
+            Dispare uma Ordem de Serviço (CFP) à esquerda para visualizar a negociação ao vivo entre os 3 agentes.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT: Conversation Feed & FIPA-ACL Inspector -->
+    <aside class="panel panel-feed">
+      <div class="panel-header">
+        <h2>💬 Conversa &amp; Inspetor ACL</h2>
+        <span class="tag" id="msg-count">0 msgs</span>
+      </div>
+
+      <div class="chat-feed" id="chat-feed">
+        <div class="empty-state">Nenhuma mensagem FIPA-ACL trocada ainda.</div>
+      </div>
+
+      <div class="acl-inspector" id="acl-inspector">
+        <div class="inspector-header">
+          <span>🔍 Envelope FIPA-ACL Selecionado</span>
+          <span class="mono" id="insp-id">—</span>
+        </div>
+        <pre id="insp-body">Clique em uma mensagem ou seta do diagrama para inspecionar os cabeçalhos FIPA-ACL e o detalhamento de custos.</pre>
+      </div>
+    </aside>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
